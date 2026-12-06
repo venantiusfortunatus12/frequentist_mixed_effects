@@ -1,0 +1,9 @@
+r-base
+r-cran-lme4
+r-cran-lmertest
+r-cran-emmeans
+r-cran-ggplot2
+r-cran-readr
+r-cran-jsonlite
+r-cran-dplyr
+r-cran-tidyr
