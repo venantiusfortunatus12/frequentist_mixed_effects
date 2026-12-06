@@ -9,8 +9,8 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 
-st.set_page_config(page_title='L1 Mixed Model Lab', layout='wide')
-st.title('L1 Mixed Model Lab')
+st.set_page_config(page_title='Mixed Model Lab', layout='wide')
+st.title('Mixed Model Lab')
 st.caption('Excel/CSV → R lmerTest + emmeans + ggplot2')
 
 
