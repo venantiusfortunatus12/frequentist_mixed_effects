@@ -210,12 +210,35 @@ if (length(interaction_terms) > 0) {
         ci_low <- if ('lower.CL' %in% names(emm2)) 'lower.CL' else 'asymp.LCL'
         ci_high <- if ('upper.CL' %in% names(emm2)) 'upper.CL' else 'asymp.UCL'
         p <- ggplot() +
-          geom_jitter(data = dat, aes(x = .data[[xvar]], y = .data[[response]], colour = .data[[tracevar]]), width = 0.12, alpha = 0.20, size = 1.3) +
-          geom_line(data = emm2, aes(x = .data[[xvar]], y = emmean, colour = .data[[tracevar]], group = .data[[tracevar]]), linewidth = 1) +
-          geom_point(data = emm2, aes(x = .data[[xvar]], y = emmean, colour = .data[[tracevar]]), size = 3) +
-          geom_errorbar(data = emm2, aes(x = .data[[xvar]], ymin = .data[[ci_low]], ymax = .data[[ci_high]], colour = .data[[tracevar]]), width = 0.08, linewidth = 0.8) +
-          labs(x = xvar, y = response, colour = tracevar, title = paste('Interaction:', xvar, '×', tracevar), subtitle = 'Raw observations + estimated marginal means + 95% CI') +
-          theme_minimal(base_size = 13) + theme(legend.position = 'top')
+          geom_jitter(
+            data = dat,
+            aes(x = .data[[xvar]], y = .data[[response]], colour = .data[[tracevar]]),
+            width = 0.10, alpha = 0.16, size = 1.45
+          ) +
+          geom_line(
+            data = emm2,
+            aes(x = .data[[xvar]], y = emmean, colour = .data[[tracevar]], group = .data[[tracevar]]),
+            linewidth = 1.15
+          ) +
+          geom_point(
+            data = emm2,
+            aes(x = .data[[xvar]], y = emmean, colour = .data[[tracevar]]),
+            size = 3.4
+          ) +
+          geom_errorbar(
+            data = emm2,
+            aes(x = .data[[xvar]], ymin = .data[[ci_low]], ymax = .data[[ci_high]], colour = .data[[tracevar]]),
+            width = 0.07, linewidth = 0.85
+          ) +
+          scale_colour_manual(values = pretty_palette) +
+          labs(
+            x = xvar,
+            y = response_label,
+            colour = tracevar,
+            title = paste(xvar, "×", tracevar),
+            subtitle = "Transformed observations + estimated marginal means + 95% CI"
+          ) +
+          pretty_theme()
         ggsave(file.path(out_dir, paste0('interaction_', label, '.png')), p, width = 8, height = 5.5, dpi = 180)
       }
     }
@@ -225,12 +248,19 @@ if (length(interaction_terms) > 0) {
 plot_vars <- unique(c(fixed_vars, unlist(interaction_terms)))
 plot_vars <- plot_vars[vapply(plot_vars, is_factor_like, logical(1))]
 for (v in plot_vars) {
-  p1 <- ggplot(dat, aes(x = .data[[v]], y = .data[[response]])) +
-    geom_violin(trim = FALSE, alpha = 0.25) +
-    geom_jitter(width = 0.12, alpha = 0.35, size = 1.3) +
-    stat_summary(fun = mean, geom = 'point', size = 3) +
-    labs(x = v, y = response, title = paste('Distribution by', v), subtitle = 'Violin + raw observations + group mean') +
-    theme_minimal(base_size = 13)
+  p1 <- ggplot(dat, aes(x = .data[[v]], y = .data[[response]], fill = .data[[v]])) +
+    geom_violin(trim = FALSE, alpha = 0.55, colour = NA) +
+    geom_jitter(width = 0.10, alpha = 0.22, size = 1.35, colour = "#263238") +
+    stat_summary(fun = mean, geom = 'point', size = 3.2, shape = 21, fill = "white", stroke = 1.0) +
+    scale_fill_manual(values = pretty_palette) +
+    guides(fill = "none") +
+    labs(
+      x = v,
+      y = response_label,
+      title = paste("Distribution by", v),
+      subtitle = "Transformed observations + group mean"
+    ) +
+    pretty_theme()
   ggsave(file.path(out_dir, paste0('violin_raw_', safe_name(v), '.png')), p1, width = 7, height = 5, dpi = 180)
 
   if (!is.null(random_group) && nzchar(random_group) && random_group %in% names(dat)) {
@@ -238,11 +268,17 @@ for (v in plot_vars) {
       group_by(.data[[random_group]], .data[[v]]) %>%
       summarise(y_mean = mean(.data[[response]], na.rm = TRUE), .groups = 'drop')
     p2 <- ggplot(speaker_df, aes(x = .data[[v]], y = y_mean, group = .data[[random_group]])) +
-      geom_line(alpha = 0.35) + geom_point(alpha = 0.65, size = 1.8) +
-      stat_summary(aes(group = 1), fun = mean, geom = 'line', linewidth = 1.2) +
-      stat_summary(aes(group = 1), fun = mean, geom = 'point', size = 3) +
-      labs(x = v, y = paste('Speaker mean', response), title = paste('Speaker-wise change by', v), subtitle = paste('Thin lines =', random_group, '; thick line = grand mean')) +
-      theme_minimal(base_size = 13)
+      geom_line(alpha = 0.23, linewidth = 0.65, colour = "#7B8794") +
+      geom_point(alpha = 0.50, size = 1.7, colour = "#607080") +
+      stat_summary(aes(group = 1), fun = mean, geom = 'line', linewidth = 1.35, colour = "#263238") +
+      stat_summary(aes(group = 1), fun = mean, geom = 'point', size = 3.3, colour = "#263238") +
+      labs(
+        x = v,
+        y = paste("Speaker mean:", response_label),
+        title = paste("Speaker-wise change by", v),
+        subtitle = paste("Thin lines =", random_group, "· dark line = grand mean")
+      ) +
+      pretty_theme()
     ggsave(file.path(out_dir, paste0('speakerwise_', safe_name(v), '.png')), p2, width = 7, height = 5, dpi = 180)
   }
 }
