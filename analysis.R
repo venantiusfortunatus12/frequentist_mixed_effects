@@ -112,6 +112,85 @@ if (!is.null(prep) && isTRUE(prep$enabled)) {
 if (length(preprocess_log) == 0) preprocess_log <- "No acoustic preprocessing applied."
 writeLines(preprocess_log, file.path(out_dir, "preprocessing_log.txt"))
 
+
+# ---------- emmeans / mixed-model degrees-of-freedom settings ----------
+# emmeans disables finite-df calculations above 3000 observations by default.
+# Raise the limits to the current dataset size so Satterthwaite / Kenward-Roger
+# can be used when requested.
+df_limit <- max(3000L, nrow(dat) + 100L)
+emmeans::emm_options(
+  lmer.df = if (identical(ddf, "Kenward-Roger")) "kenward-roger" else "satterthwaite",
+  lmerTest.limit = df_limit,
+  pbkrtest.limit = df_limit
+)
+
+# ---------- Plot labels and visual theme ----------
+response_label <- response
+
+if (!is.null(prep) && isTRUE(prep$enabled) && length(prep$rules) > 0) {
+  for (i in seq_along(prep$rules)) {
+    rule <- prep$rules[[i]]
+    if (identical(rule$column, response)) {
+      mode <- rule$mode
+
+      if (identical(mode, "Lobanov")) {
+        response_label <- paste0(response, " (Lobanov-normalized)")
+      } else if (identical(mode, "log + Z-score")) {
+        scope_txt <- if (identical(prep$scope, "Speaker-wise")) "speaker-wise z" else "global z"
+        response_label <- paste0(response, " (log + ", scope_txt, ")")
+      } else if (identical(mode, "Semitone + Z-score")) {
+        scope_txt <- if (identical(prep$scope, "Speaker-wise")) "speaker-wise z" else "global z"
+        response_label <- paste0(response, " (semitone + ", scope_txt, ")")
+      } else if (identical(mode, "Z-score only")) {
+        scope_txt <- if (identical(prep$scope, "Speaker-wise")) "speaker-wise z" else "global z"
+        response_label <- paste0(response, " (", scope_txt, ")")
+      }
+    }
+  }
+}
+
+pretty_palette <- c(
+  "#466A8F",
+  "#C96F55",
+  "#668D6D",
+  "#8A71A8",
+  "#C39A45",
+  "#4F8C8D",
+  "#B66B7A",
+  "#707D8C"
+)
+
+pretty_theme <- function() {
+  ggplot2::theme_minimal(base_size = 14, base_family = "sans") +
+    ggplot2::theme(
+      plot.title = ggplot2::element_text(
+        size = 16, face = "bold",
+        colour = "#1F2933",
+        margin = ggplot2::margin(b = 6)
+      ),
+      plot.subtitle = ggplot2::element_text(
+        size = 11.5,
+        colour = "#66727D",
+        margin = ggplot2::margin(b = 10)
+      ),
+      axis.title = ggplot2::element_text(
+        size = 12.5, face = "bold", colour = "#303840"
+      ),
+      axis.text = ggplot2::element_text(
+        size = 11, colour = "#36414A"
+      ),
+      panel.grid.major.x = ggplot2::element_blank(),
+      panel.grid.minor = ggplot2::element_blank(),
+      panel.grid.major.y = ggplot2::element_line(
+        colour = "#E6EAED", linewidth = 0.45
+      ),
+      legend.position = "top",
+      legend.title = ggplot2::element_text(face = "bold"),
+      legend.text = ggplot2::element_text(size = 10.5),
+      plot.margin = ggplot2::margin(12, 14, 12, 12)
+    )
+}
+
 for (v in factor_vars) {
   if (v %in% names(dat)) dat[[v]] <- as.factor(dat[[v]])
 }
