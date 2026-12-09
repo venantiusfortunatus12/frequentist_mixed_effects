@@ -275,9 +275,51 @@ if (length(interaction_terms) > 0) {
     if (!inherits(emm, 'try-error')) {
       emm_df <- as.data.frame(emm)
       readr::write_csv(emm_df, file.path(out_dir, paste0('emmeans_', label, '.csv')))
+
+      # All cell-to-cell comparisons are retained as an advanced output.
       pw <- try(as.data.frame(pairs(emm, adjust = pairwise_adjust)), silent = TRUE)
       if (!inherits(pw, 'try-error')) {
         readr::write_csv(pw, file.path(out_dir, paste0('pairwise_', label, '.csv')))
+      }
+
+      # For a two-factor interaction, provide the follow-ups that map directly
+      # onto the interaction question: simple effects and contrasts of contrasts.
+      if (length(vars) == 2 && all(vapply(vars, is_factor_like, logical(1)))) {
+        xvar <- vars[1]
+        tracevar <- vars[2]
+
+        simple_x <- try(
+          as.data.frame(pairs(emm, simple = xvar, adjust = pairwise_adjust)),
+          silent = TRUE
+        )
+        if (!inherits(simple_x, 'try-error')) {
+          readr::write_csv(
+            simple_x,
+            file.path(out_dir, paste0('simple_effects_', safe_name(xvar), '_by_', safe_name(tracevar), '.csv'))
+          )
+        }
+
+        simple_trace <- try(
+          as.data.frame(pairs(emm, simple = tracevar, adjust = pairwise_adjust)),
+          silent = TRUE
+        )
+        if (!inherits(simple_trace, 'try-error')) {
+          readr::write_csv(
+            simple_trace,
+            file.path(out_dir, paste0('simple_effects_', safe_name(tracevar), '_by_', safe_name(xvar), '.csv'))
+          )
+        }
+
+        int_con <- try(
+          as.data.frame(contrast(emm, interaction = c('pairwise', 'pairwise'), adjust = pairwise_adjust)),
+          silent = TRUE
+        )
+        if (!inherits(int_con, 'try-error')) {
+          readr::write_csv(
+            int_con,
+            file.path(out_dir, paste0('interaction_contrasts_', label, '.csv'))
+          )
+        }
       }
     }
 
