@@ -290,21 +290,93 @@ if run:
         st.subheader('Fitted model')
         st.code(formula_path.read_text(encoding='utf-8'), language='r')
 
-    tabs = st.tabs(['F-test', 't-test / coefficients', 'EMMs & pairwise', 'Plots', 'R output'])
+    tabs = st.tabs(['F-test', 't-test / coefficients', 'EMMs & interaction follow-ups', 'Plots', 'R output'])
+
     with tabs[0]:
+        st.markdown('**What this table asks**')
+        st.caption('Each row tests a whole model term. For multi-level factors and interactions, the F-test combines the relevant coefficients into one term-level test.')
         p = out_dir / 'anova_F_tests.csv'
-        st.dataframe(pd.read_csv(p), use_container_width=True) if p.exists() else st.info('No F-test results were produced.')
+        if p.exists():
+            fdf = pd.read_csv(p)
+            st.dataframe(fdf, use_container_width=True)
+            st.markdown('**How to read the numbers**')
+            st.caption('Sum Sq = variation attributed to the term under this ANOVA decomposition; Mean Sq = Sum Sq / NumDF; NumDF = numerator degrees of freedom; DenDF = denominator degrees of freedom; F value = term test statistic; Pr(>F) = p-value for that F statistic.')
+            explain_rows = []
+            for _, r in fdf.iterrows():
+                term = str(r.get('term', ''))
+                fval = r.get('F value', float('nan'))
+                numdf = r.get('NumDF', float('nan'))
+                dendf = r.get('DenDF', float('nan'))
+                pval = r.get('Pr(>F)', float('nan'))
+                explain_rows.append({
+                    'term': term,
+                    'numeric description': f"F = {fval:.4g} with numerator df = {numdf:.4g}, denominator df = {dendf:.4g}; p = {pval:.4g}."
+                })
+            st.dataframe(pd.DataFrame(explain_rows), use_container_width=True, hide_index=True)
+        else:
+            st.info('No F-test results were produced.')
+
     with tabs[1]:
+        st.markdown('**What this table asks**')
+        st.caption('Each row is one model coefficient under the current contrast coding. In a model with interactions, these coefficients are not the same thing as simple effects or pairwise comparisons.')
         p = out_dir / 'fixed_effect_t_tests.csv'
-        st.dataframe(pd.read_csv(p), use_container_width=True) if p.exists() else st.info('No coefficient-level t-test results were produced.')
+        if p.exists():
+            tdf = pd.read_csv(p)
+            st.dataframe(tdf, use_container_width=True)
+            st.markdown('**How to read the numbers**')
+            st.caption('Estimate = coefficient on the model-coded outcome scale; Std. Error = estimated standard error of that coefficient; t value = Estimate / Std. Error; df = denominator degrees of freedom used for the t test; Pr(>|t|) = two-sided p-value.')
+            explain_rows = []
+            for _, r in tdf.iterrows():
+                term = str(r.get('term', ''))
+                est = r.get('Estimate', float('nan'))
+                se = r.get('Std. Error', float('nan'))
+                dfv = r.get('df', float('nan'))
+                tv = r.get('t value', float('nan'))
+                pv = r.get('Pr(>|t|)', float('nan'))
+                role = 'interaction coefficient on the current contrast-coded scale' if ':' in term else ('intercept under the current contrast coding' if term == '(Intercept)' else 'coefficient on the current contrast-coded scale')
+                explain_rows.append({
+                    'term': term,
+                    'numeric description': f"Estimate = {est:.4g}; SE = {se:.4g}; t({dfv:.4g}) = {tv:.4g}; p = {pv:.4g}. This row is an {role}."
+                })
+            st.dataframe(pd.DataFrame(explain_rows), use_container_width=True, hide_index=True)
+        else:
+            st.info('No coefficient-level t-test results were produced.')
+
     with tabs[2]:
+        st.markdown('**1. Estimated marginal means (cell means)**')
+        st.caption('Model-estimated means for the displayed factor levels or factor combinations. These are usually the easiest numbers to map back onto the design.')
         emm_files = sorted(out_dir.glob('emmeans_*.csv'))
-        contrast_files = sorted(out_dir.glob('pairwise_*.csv'))
-        if not emm_files and not contrast_files:
-            st.info('No EMM/pairwise results were produced. Check the categorical fixed effects.')
-        for p in emm_files + contrast_files:
+        for p in emm_files:
             st.markdown(f'**{p.stem}**')
             st.dataframe(pd.read_csv(p), use_container_width=True)
+
+        simple_files = sorted(out_dir.glob('simple_effects_*.csv'))
+        st.markdown('**2. Simple effects**')
+        st.caption('For an interaction A × B, these compare levels of A separately within each level of B, and levels of B separately within each level of A.')
+        if not simple_files:
+            st.info('No simple-effect tables were produced.')
+        for p in simple_files:
+            st.markdown(f'**{p.stem}**')
+            st.dataframe(pd.read_csv(p), use_container_width=True)
+
+        int_files = sorted(out_dir.glob('interaction_contrasts_*.csv'))
+        st.markdown('**3. Interaction contrasts (difference of differences)**')
+        st.caption('These compare one simple effect with another. Numerically, they answer how much an A-level difference changes across levels of B (and vice versa).')
+        if not int_files:
+            st.info('No interaction-contrast tables were produced.')
+        for p in int_files:
+            st.markdown(f'**{p.stem}**')
+            st.dataframe(pd.read_csv(p), use_container_width=True)
+
+        all_pair_files = sorted(out_dir.glob('pairwise_*.csv'))
+        with st.expander('Advanced: all pairwise comparisons'):
+            st.caption('This includes every pair requested from the EMM grid, including diagonal cell comparisons when factors interact. It is often more output than is needed for interpreting an interaction.')
+            if not all_pair_files:
+                st.info('No all-pairwise tables were produced.')
+            for p in all_pair_files:
+                st.markdown(f'**{p.stem}**')
+                st.dataframe(pd.read_csv(p), use_container_width=True)
+
     with tabs[3]:
         plot_files = sorted(out_dir.glob('*.png'))
         if not plot_files:
@@ -312,7 +384,9 @@ if run:
         for p in plot_files:
             st.markdown(f'**{p.stem}**')
             st.image(str(p), use_container_width=True)
+
     with tabs[4]:
         st.text(log[-12000:] if len(log) > 12000 else log)
 
     st.download_button('Download all results as ZIP', data=zip_buffer.getvalue(), file_name='l1_mixed_model_results.zip', mime='application/zip', use_container_width=True)
+
