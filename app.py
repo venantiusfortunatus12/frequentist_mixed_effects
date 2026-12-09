@@ -41,26 +41,29 @@ def parse_interactions(text: str):
     return parsed
 
 
-def make_formula(y, fixed, interactions, random_group, random_intercept, random_slope, slope_vars):
+def make_formula(y, fixed, interactions, random_groups, random_intercept, random_slope, slope_vars, slope_groups):
     fixed_terms = [q(x) for x in fixed]
     for vars_ in interactions:
         fixed_terms.append('*'.join(q(x) for x in vars_))
     fixed_terms = list(dict.fromkeys(fixed_terms))
     rhs = ' + '.join(fixed_terms) if fixed_terms else '1'
 
-    random_term = ''
-    if random_group:
-        if random_slope and slope_vars:
-            slope = ' + '.join(q(x) for x in slope_vars)
-            if random_intercept:
-                random_term = f"(1 + {slope} | {q(random_group)})"
-            else:
-                random_term = f"(0 + {slope} | {q(random_group)})"
-        elif random_intercept:
-            random_term = f"(1 | {q(random_group)})"
+    random_terms = []
+    slope = ' + '.join(q(x) for x in slope_vars)
+    slope_group_set = set(slope_groups)
 
-    if random_term:
-        rhs += ' + ' + random_term
+    for group in random_groups:
+        use_slope = random_slope and bool(slope_vars) and group in slope_group_set
+        if use_slope:
+            if random_intercept:
+                random_terms.append(f"(1 + {slope} | {q(group)})")
+            else:
+                random_terms.append(f"(0 + {slope} | {q(group)})")
+        elif random_intercept:
+            random_terms.append(f"(1 | {q(group)})")
+
+    if random_terms:
+        rhs += ' + ' + ' + '.join(random_terms)
     return f"{q(y)} ~ {rhs}"
 
 
@@ -91,212 +94,3 @@ def run_r_analysis(df, config):
     config['data_path'] = str(data_path)
     config['out_dir'] = str(out_dir)
     config_path.write_text(json.dumps(config, ensure_ascii=False), encoding='utf-8')
-
-    proc = subprocess.run(
-        [rscript, str(analysis_r), str(config_path)],
-        capture_output=True,
-        text=True,
-        timeout=600,
-    )
-    if proc.returncode != 0:
-        raise RuntimeError(proc.stderr or proc.stdout)
-
-    zip_buffer = io.BytesIO()
-    with zipfile.ZipFile(zip_buffer, 'w', zipfile.ZIP_DEFLATED) as zf:
-        for p in out_dir.rglob('*'):
-            if p.is_file():
-                zf.write(p, p.relative_to(out_dir))
-    zip_buffer.seek(0)
-    return out_dir, proc.stdout, zip_buffer
-
-
-uploaded = st.file_uploader('Upload Excel or CSV', type=['xlsx', 'xls', 'csv'])
-if uploaded is None:
-    st.info('Upload a data file to load column names and open the analysis interface.')
-    st.stop()
-
-try:
-    df = load_table(uploaded)
-except Exception as e:
-    st.error(f'Failed to read file: {e}')
-    st.stop()
-
-columns = list(df.columns.astype(str))
-st.success(f'Loaded {len(df):,} rows × {len(columns)} columns')
-with st.expander('Columns / data preview', expanded=False):
-    st.write(columns)
-    st.dataframe(df.head(20), use_container_width=True)
-
-left, right = st.columns(2)
-with left:
-    y = st.selectbox('Dependent variable (Y)', columns)
-    fixed_text = st.text_input('Independent variables / fixed effects (comma-separated)', placeholder='Stress, ProsodicPosition, SocialProfile')
-    interaction_text = st.text_input('Interactions (separate multiple terms with semicolons)', placeholder='Stress*ProsodicPosition; Stress*SocialProfile', help='A*B expands to A + B + A:B.')
-    factor_text = st.text_input('Variables to treat as categorical (comma-separated)', placeholder='Stress, ProsodicPosition, SocialProfile, Speaker', help='Specify numeric codes (e.g., 0/1) here if they should be treated as categorical.')
-
-with right:
-    random_group = st.text_input('Random-effects grouping variable', placeholder='Speaker')
-    random_intercept = st.checkbox('Random intercept', value=True)
-    random_slope = st.checkbox('Random slope', value=False)
-    slope_text = st.text_input('Random-slope variable(s) (comma-separated)', placeholder='Stress', disabled=not random_slope)
-    anova_type = st.selectbox('F-test ANOVA type', ['III', 'II', 'I'], index=0)
-    ddf = st.selectbox('Denominator degrees-of-freedom method', ['Satterthwaite', 'Kenward-Roger'], index=0)
-    pairwise_adjust = st.selectbox('Pairwise t-test adjustment', ['tukey', 'holm', 'bonferroni', 'none'], index=0)
-
-fixed = split_names(fixed_text)
-factors = split_names(factor_text)
-slope_vars = split_names(slope_text)
-try:
-    interactions = parse_interactions(interaction_text)
-except Exception as e:
-    st.error(str(e))
-    interactions = []
-
-interaction_vars = [x for term in interactions for x in term]
-valid = True
-valid &= validate_names([y], columns, 'Dependent variable')
-valid &= validate_names(fixed, columns, 'Independent variables')
-valid &= validate_names(interaction_vars, columns, 'interaction')
-valid &= validate_names(factors, columns, 'Categorical variables')
-if random_group:
-    valid &= validate_names([random_group], columns, 'Random effects')
-if random_slope:
-    valid &= validate_names(slope_vars, columns, 'Random slope')
-
-formula = make_formula(y, fixed, interactions, random_group.strip(), random_intercept, random_slope, slope_vars)
-st.subheader('Acoustic preprocessing')
-
-prep_enabled = st.checkbox('Enable automatic acoustic-cue preprocessing', value=False)
-prep_rules = []
-norm_scope = 'Global'
-prep_speaker = ''
-
-if prep_enabled:
-    st.caption('Enter the exact spreadsheet column name(s) for each acoustic cue and choose the transformation.')
-    norm_scope = st.radio('Z-score scope', ['Global', 'Speaker-wise'], horizontal=True)
-    prep_speaker = st.text_input(
-        'Speaker column for speaker-wise normalization',
-        value=random_group.strip() if random_group.strip() else '',
-        disabled=(norm_scope != 'Speaker-wise'),
-        placeholder='Speaker',
-    )
-
-    st.markdown('**Duration**')
-    duration_cols = st.text_input('Duration column(s), comma-separated', placeholder='Duration')
-    duration_mode = st.selectbox('Duration transform', ['None', 'Z-score only', 'log + Z-score'], index=2)
-
-    st.markdown('**Pitch / F0**')
-    pitch_cols = st.text_input('Pitch/F0 column(s), comma-separated', placeholder='F0')
-    pitch_mode = st.selectbox('Pitch transform', ['None', 'Z-score only', 'Semitone + Z-score'], index=2)
-    pitch_ref_hz = st.number_input('Semitone reference Hz', min_value=1.0, value=1.0, step=1.0)
-
-    st.markdown('**Intensity**')
-    intensity_cols = st.text_input('Intensity/dB column(s), comma-separated', placeholder='Intensity')
-    intensity_mode = st.selectbox('Intensity transform', ['None', 'Z-score only'], index=1)
-
-    st.markdown('**Formants**')
-    formant_cols = st.text_input('Formant column(s), comma-separated', placeholder='F1, F2')
-    formant_mode = st.selectbox('Formant transform', ['None', 'Lobanov'], index=1)
-
-    for col in split_names(duration_cols):
-        prep_rules.append({'column': col, 'kind': 'duration', 'mode': duration_mode})
-    for col in split_names(pitch_cols):
-        prep_rules.append({'column': col, 'kind': 'pitch', 'mode': pitch_mode, 'pitch_ref_hz': float(pitch_ref_hz)})
-    for col in split_names(intensity_cols):
-        prep_rules.append({'column': col, 'kind': 'intensity', 'mode': intensity_mode})
-    for col in split_names(formant_cols):
-        prep_rules.append({'column': col, 'kind': 'formant', 'mode': formant_mode})
-
-    if prep_rules:
-        preview_rows = []
-        for rule in prep_rules:
-            if 'Z-score' in rule['mode']:
-                scope_show = norm_scope
-            elif rule['mode'] == 'Lobanov':
-                scope_show = 'Speaker-wise'
-            else:
-                scope_show = '-'
-            preview_rows.append({'column': rule['column'], 'cue': rule['kind'], 'transform': rule['mode'], 'scope': scope_show})
-        st.dataframe(pd.DataFrame(preview_rows), use_container_width=True)
-        valid &= validate_names([x['column'] for x in prep_rules], columns, 'Preprocessing variables')
-
-    needs_speaker = (norm_scope == 'Speaker-wise') or any(x['mode'] == 'Lobanov' for x in prep_rules)
-    if needs_speaker:
-        if not prep_speaker:
-            st.error('Speaker-wise normalization or Lobanov normalization requires a speaker column.')
-            valid = False
-        else:
-            valid &= validate_names([prep_speaker], columns, 'Preprocessing speaker column')
-
-st.subheader('Model formula preview')
-st.code(formula, language='r')
-
-if random_slope and not slope_vars:
-    st.warning('Random slope is enabled, but no slope variable was specified.')
-    valid = False
-if not fixed and not interactions:
-    st.warning('No fixed effects were specified. At least one fixed effect is recommended.')
-
-run = st.button('Run analysis in R', type='primary', disabled=not valid)
-if run:
-    config = {
-        'response': y,
-        'formula': formula,
-        'fixed_vars': fixed,
-        'interaction_terms': interactions,
-        'factor_vars': factors,
-        'random_group': random_group.strip(),
-        'anova_type': anova_type,
-        'ddf': ddf,
-        'pairwise_adjust': pairwise_adjust,
-        'preprocess': {
-            'enabled': prep_enabled,
-            'scope': norm_scope,
-            'speaker_col': prep_speaker,
-            'rules': prep_rules,
-        },
-    }
-    try:
-        with st.spinner('Running R mixed model / emmeans / ggplot2...'):
-            out_dir, log, zip_buffer = run_r_analysis(df, config)
-    except Exception as e:
-        st.exception(e)
-        st.stop()
-
-    st.success('Analysis complete')
-    diagnostics_path = out_dir / 'model_diagnostics.txt'
-    if diagnostics_path.exists():
-        st.subheader('Model diagnostics')
-        st.text(diagnostics_path.read_text(encoding='utf-8'))
-
-    formula_path = out_dir / 'model_formula.txt'
-    if formula_path.exists():
-        st.subheader('Fitted model')
-        st.code(formula_path.read_text(encoding='utf-8'), language='r')
-
-    tabs = st.tabs(['F-test', 't-test / coefficients', 'EMMs & pairwise', 'Plots', 'R output'])
-    with tabs[0]:
-        p = out_dir / 'anova_F_tests.csv'
-        st.dataframe(pd.read_csv(p), use_container_width=True) if p.exists() else st.info('No F-test results were produced.')
-    with tabs[1]:
-        p = out_dir / 'fixed_effect_t_tests.csv'
-        st.dataframe(pd.read_csv(p), use_container_width=True) if p.exists() else st.info('No coefficient-level t-test results were produced.')
-    with tabs[2]:
-        emm_files = sorted(out_dir.glob('emmeans_*.csv'))
-        contrast_files = sorted(out_dir.glob('pairwise_*.csv'))
-        if not emm_files and not contrast_files:
-            st.info('No EMM/pairwise results were produced. Check the categorical fixed effects.')
-        for p in emm_files + contrast_files:
-            st.markdown(f'**{p.stem}**')
-            st.dataframe(pd.read_csv(p), use_container_width=True)
-    with tabs[3]:
-        plot_files = sorted(out_dir.glob('*.png'))
-        if not plot_files:
-            st.info('No plots were generated.')
-        for p in plot_files:
-            st.markdown(f'**{p.stem}**')
-            st.image(str(p), use_container_width=True)
-    with tabs[4]:
-        st.text(log[-12000:] if len(log) > 12000 else log)
-
-    st.download_button('Download all results as ZIP', data=zip_buffer.getvalue(), file_name='l1_mixed_model_results.zip', mime='application/zip', use_container_width=True)
